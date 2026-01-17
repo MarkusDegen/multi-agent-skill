@@ -2,7 +2,7 @@
 
 A Claude Code plugin providing guidelines and tools for developing reliable Multi-Agent Systems (MAS) based on empirical research and best practices from 2026.
 
-**Version 1.1.0** - Now includes conversational discovery frameworks and operational runbooks.
+**Version 1.2.0** - Now includes 12 Factor Agents integration for engineering-first agent development.
 
 ## Overview
 
@@ -71,6 +71,35 @@ The plugin now includes comprehensive discovery frameworks:
 - Task volume and cost tolerance questions
 - Back-of-envelope economic model
 - Value ratio and break-even analysis
+
+### 12 Factor Agents Integration (v1.2.0)
+
+This plugin now incorporates principles from the [12 Factor Agents](https://github.com/humanlayer/12-factor-agents) framework for engineering-first agent development:
+
+| Factor | Principle | Where Applied |
+|--------|-----------|---------------|
+| F1 | Natural language to tool calls | agent-specification |
+| F2 | Own your prompts | agent-specification |
+| F3 | Own your context building | coordination-patterns |
+| F4 | Tools are structured outputs | agent-specification |
+| F5/6 | Unified execution/business state | coordination-patterns |
+| F7 | Contact humans with tools | agent-specification |
+| F8 | Own your control flow | coordination-patterns |
+| F9 | Compact errors into context | production-readiness |
+| F10 | Small focused agents | mas-decision-gate |
+| F11 | Trigger from anywhere | production-readiness |
+| F12 | Stateless reducers | coordination-patterns |
+
+**Key additions:**
+- **Prompt ownership patterns** - Version control prompts, avoid framework abstraction
+- **Unified state schema** - Launch/pause/resume with combined execution + business state
+- **Stateless reducers** - (state, event) -> new_state for replay and debugging
+- **Error context management** - Feed errors back for self-correction, prevent spin-outs
+- **Human-in-the-loop templates** - `request_human_input` tool patterns
+- **Multi-channel triggering** - Slack, email, CLI, API, webhook adapters
+- **Code-controlled DAG** - Break, switch, summarize, judge operations
+
+See `agent-specification/references/twelve-factor-agents.md` for the complete reference.
 
 ## Installation
 

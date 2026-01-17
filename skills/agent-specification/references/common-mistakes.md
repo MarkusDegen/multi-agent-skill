@@ -340,6 +340,111 @@ Breaking changes from v1.x:
 
 ---
 
+## Mistake 11: Hidden Prompts (Factor 2)
+
+### Bad Example
+```python
+# Prompt buried in framework
+agent = SomeFramework.create_agent("planner")
+# or
+agent = AgentBuilder.with_role("planning").build()
+```
+
+**Problems:**
+- Can't see or control the prompt
+- Can't version or test prompt changes
+- Framework upgrade may change behavior silently
+- No A/B testing capability
+
+### Good Example
+```python
+# Prompt is explicit and owned
+PLANNER_PROMPT = """
+You are TaskPlanner. You decompose requirements into task graphs.
+You output only valid JSON matching the TaskGraph schema.
+You do not execute tasks or make external calls.
+
+Input: User requirements in natural language
+Output: JSON task graph with dependencies
+"""
+
+agent = Agent(system_prompt=PLANNER_PROMPT)
+```
+
+**Why better:**
+- Prompt is visible and reviewable
+- Changes tracked in version control
+- Framework-independent
+- Can A/B test prompt variants
+
+**Pattern**: The prompt IS the agent specification. Version them together.
+
+---
+
+## Mistake 12: Treating Tools as Magic (Factor 4)
+
+### Bad Example
+```markdown
+## Tools
+- Can use any available tools
+- Has access to standard toolkit
+```
+
+**Problems:**
+- What tools specifically?
+- What are the input schemas?
+- What happens on failure?
+- How do results feed back?
+
+### Good Example
+```markdown
+## Tools
+
+### create_task
+**Call Schema (Agent Output):**
+{
+  "action": "create_task",
+  "params": {
+    "title": "string (required)",
+    "priority": "high|medium|low",
+    "assignee": "string (optional)"
+  }
+}
+
+**Execution (Deterministic Code):**
+Creates task in project management system via API.
+
+**Result Schema (Context Addition):**
+{
+  "success": true,
+  "task_id": "uuid",
+  "created_at": "ISO8601"
+}
+| {
+  "success": false,
+  "error": {
+    "code": "VALIDATION_ERROR|API_ERROR|TIMEOUT",
+    "message": "Human-readable description"
+  }
+}
+
+**Failure Handling:**
+- VALIDATION_ERROR: Do not retry, fix parameters
+- API_ERROR: Retry once after 1s
+- TIMEOUT: Retry once after 5s, then report to orchestrator
+```
+
+**Why better:**
+- Tool is demystified as JSON output + code execution
+- Input schema explicit
+- Output schema explicit
+- Failure handling defined
+- Other agents know what to expect
+
+**Key insight**: "Tool-Use" is just structured output + deterministic code. Nothing magical.
+
+---
+
 ## Quick Checklist
 
 Before finalizing any agent spec:
@@ -354,3 +459,10 @@ Before finalizing any agent spec:
 - [ ] Input acknowledgment required
 - [ ] Error handling specified
 - [ ] Version and compatibility noted
+
+### 12 Factor Agents Checklist
+
+- [ ] F1: Tool call schemas explicitly defined (JSON input/output)
+- [ ] F2: Prompts visible and version-controlled (not hidden in framework)
+- [ ] F4: Tools demystified as JSON + code (call, execution, result schemas)
+- [ ] F7: Human contact tool included if high-stakes decisions involved

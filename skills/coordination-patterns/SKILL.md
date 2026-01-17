@@ -1,7 +1,7 @@
 ---
 name: Coordination Patterns
-description: This skill should be used when the user asks about "agent coordination", "MAS architecture", "blackboard pattern", "orchestrator pattern", "how agents communicate", "multi-agent workflow", "event-driven agents", or needs to design how multiple agents work together. Covers patterns from Planner-Executor-Verifier to event-driven architectures.
-version: 1.0.0
+description: This skill should be used when the user asks about "agent coordination", "MAS architecture", "blackboard pattern", "orchestrator pattern", "how agents communicate", "multi-agent workflow", "event-driven agents", "context engineering", "control flow", "stateless reducers", or needs to design how multiple agents work together. Covers patterns from Planner-Executor-Verifier to event-driven architectures, plus 12 Factor Agents principles.
+version: 1.1.0
 ---
 
 # Coordination Patterns
@@ -314,15 +314,254 @@ When agents disagree, escalate—don't vote.
 
 **Fix**: Add controlled friction (critics, independent verification).
 
+## 12 Factor Agents: Control Flow and State
+
+The 12 Factor Agents framework provides engineering principles for coordination.
+
+### Factor 3: Own Your Context Building
+
+**Principle**: Everything that makes agents good is context engineering. Understand what happens at the token level.
+
+Context building components:
+1. **System prompt** - Agent identity and instructions
+2. **RAG results** - Retrieved relevant information
+3. **Memory** - Episodic and semantic recall
+4. **Agentic history** - Previous steps in this workflow
+5. **Structured output instructions** - Format requirements
+
+**Explicit Context Building Pattern:**
+```python
+def build_context(agent_id: str, task: dict) -> list:
+    """Explicit context assembly - no magic."""
+    context = []
+
+    # 1. System prompt (Factor 2 - own your prompts)
+    context.append({"role": "system", "content": AGENT_PROMPTS[agent_id]})
+
+    # 2. RAG - retrieve relevant documents
+    relevant_docs = retrieve(task["query"], top_k=3)
+    context.append({"role": "system", "content": format_docs(relevant_docs)})
+
+    # 3. Memory - recall from past
+    memories = recall(agent_id, task["context"])
+    context.append({"role": "system", "content": format_memories(memories)})
+
+    # 4. Agentic history - what happened so far
+    history = get_workflow_history(task["workflow_id"])
+    context.append({"role": "system", "content": format_history(history)})
+
+    # 5. Current task
+    context.append({"role": "user", "content": task["input"]})
+
+    return context
+```
+
+**Context Budget:**
+| Component | Token Budget | Purpose |
+|-----------|--------------|---------|
+| System prompt | 500-1000 | Agent identity |
+| RAG results | 1000-2000 | Relevant knowledge |
+| Memory | 500-1000 | Past experiences |
+| History | 500-1000 | Workflow context |
+| Task input | Variable | Current request |
+
+**Key insight**: If you don't understand what happens at the token level, you miss optimization opportunities.
+
+### Factor 5/6: Unified Execution and Business State
+
+**Principle**: Enable Launch/Pause/Resume with simple APIs. Unify what's happening (execution) with what's happened (business).
+
+**Unified State Schema:**
+```json
+{
+  "workflow_id": "uuid",
+  "status": "running|paused|completed|failed",
+
+  "execution_state": {
+    "current_step": "step_name",
+    "next_step": "step_name|null",
+    "waiting_for": "human_input|external_api|null",
+    "retry_config": {
+      "attempts": 2,
+      "max_attempts": 3,
+      "backoff_ms": 1000
+    }
+  },
+
+  "business_state": {
+    "messages": [],
+    "tool_calls": [],
+    "tool_results": [],
+    "decisions_made": [],
+    "artifacts_produced": []
+  },
+
+  "timestamps": {
+    "created": "ISO8601",
+    "last_updated": "ISO8601",
+    "paused_at": "ISO8601|null",
+    "resumed_at": "ISO8601|null"
+  }
+}
+```
+
+**Launch/Pause/Resume API:**
+```python
+class WorkflowController:
+    def launch(self, workflow_id: str, initial_input: dict) -> str:
+        """Start workflow, return workflow_id."""
+        state = create_initial_state(workflow_id, initial_input)
+        self.state_store.save(workflow_id, state)
+        self.execute_next_step(workflow_id)
+        return workflow_id
+
+    def pause(self, workflow_id: str, reason: str) -> bool:
+        """Pause workflow, preserving all state."""
+        state = self.state_store.load(workflow_id)
+        state["status"] = "paused"
+        state["timestamps"]["paused_at"] = now()
+        state["execution_state"]["pause_reason"] = reason
+        self.state_store.save(workflow_id, state)
+        return True
+
+    def resume(self, workflow_id: str) -> bool:
+        """Resume from exactly where we left off."""
+        state = self.state_store.load(workflow_id)
+        state["status"] = "running"
+        state["timestamps"]["resumed_at"] = now()
+        self.state_store.save(workflow_id, state)
+        self.execute_next_step(workflow_id)
+        return True
+```
+
+See **`references/state-management.md`** for detailed implementation.
+
+### Factor 8: Own Your Control Flow
+
+**Principle**: Don't let the LLM control the entire DAG. If you own control flow, you can Break, Switch, Summarize, Judge.
+
+**Control Flow Operations:**
+
+| Operation | Purpose | When to Use |
+|-----------|---------|-------------|
+| **Break** | Stop agent loop early | Error threshold, timeout, explicit stop signal |
+| **Switch** | Route to different agent | Based on output classification |
+| **Summarize** | Compress context | Approaching token limit |
+| **Judge** | Evaluate quality | Before committing results |
+
+**Anti-pattern: LLM-Controlled DAG**
+```python
+# BAD: LLM decides what to do next autonomously
+response = llm.call("You have full control. What should we do next?")
+next_action = parse_action(response)  # LLM controls flow
+```
+
+**Pattern: Code-Controlled DAG**
+```python
+# GOOD: Code owns the control flow
+def workflow_step(state: dict) -> dict:
+    # 1. Execute current step
+    result = execute_step(state["current_step"], state)
+
+    # 2. Code decides next step (not LLM)
+    if result["needs_human"]:
+        return transition(state, "human_input")  # BREAK for human
+    elif result["context_tokens"] > 6000:
+        return transition(state, "summarize")    # SUMMARIZE
+    elif result["quality_uncertain"]:
+        return transition(state, "verify")       # JUDGE
+    elif result["category"] == "complex":
+        return transition(state, "specialist")   # SWITCH
+    else:
+        return transition(state, result["next"]) # CONTINUE
+```
+
+**Smaller Focused Prompts Beat Long Autonomous Runs:**
+```
+Instead of:
+  "Do everything: plan, execute, verify, report"
+
+Use:
+  Step 1: "Create a plan" (focused prompt)
+  [Code evaluates plan quality]
+  Step 2: "Execute task X" (focused prompt)
+  [Code checks result]
+  Step 3: "Verify result" (focused prompt)
+  [Code decides next step]
+```
+
+### Factor 12: Stateless Reducers
+
+**Principle**: Agent logic as pure functions that reduce (state, event) → new_state. Enables replay, debugging, and reasoning about behavior.
+
+**Reducer Pattern:**
+```python
+def agent_reducer(state: dict, event: dict) -> dict:
+    """
+    Pure function: no side effects, deterministic output.
+
+    Args:
+        state: Current workflow state
+        event: What just happened (user input, tool result, etc.)
+
+    Returns:
+        New state (never mutates input)
+    """
+    new_state = deepcopy(state)
+
+    match event["type"]:
+        case "USER_INPUT":
+            new_state["business_state"]["messages"].append(event["data"])
+            new_state["execution_state"]["next_step"] = "plan"
+
+        case "PLAN_CREATED":
+            new_state["business_state"]["plan"] = event["data"]
+            new_state["execution_state"]["next_step"] = "execute"
+
+        case "TASK_COMPLETED":
+            new_state["business_state"]["results"].append(event["data"])
+            remaining = get_remaining_tasks(new_state)
+            new_state["execution_state"]["next_step"] = "execute" if remaining else "verify"
+
+        case "VERIFICATION_FAILED":
+            new_state["execution_state"]["retry_config"]["attempts"] += 1
+            new_state["execution_state"]["next_step"] = "replan"
+
+    new_state["timestamps"]["last_updated"] = now()
+    return new_state
+```
+
+**Benefits of Reducer Pattern:**
+- **Replay**: Feed same events, get same state
+- **Debugging**: Inspect state at any point
+- **Testing**: Pure functions are easy to test
+- **Time travel**: Rollback by replaying subset of events
+
+**Event Log for Replay:**
+```json
+{
+  "workflow_id": "uuid",
+  "events": [
+    {"seq": 1, "type": "USER_INPUT", "data": {...}, "timestamp": "..."},
+    {"seq": 2, "type": "PLAN_CREATED", "data": {...}, "timestamp": "..."},
+    {"seq": 3, "type": "TASK_COMPLETED", "data": {...}, "timestamp": "..."}
+  ]
+}
+```
+
+To replay: `final_state = reduce(agent_reducer, events, initial_state)`
+
 ## Additional Resources
 
 ### Reference Files
 
 For detailed implementation patterns:
 - **`references/event-driven-details.md`** - Complete event-driven implementation
-- **`references/state-management.md`** - State synchronization strategies
+- **`references/state-management.md`** - State synchronization strategies (includes unified state, reducers)
+- **`../agent-specification/references/twelve-factor-agents.md`** - Quick reference for all 12 factors
 
 ### Related Skills
 
-- **agent-specification** - Define each agent properly first
-- **production-readiness** - Add observability to coordination
+- **agent-specification** - Define each agent properly (Factors 1, 2, 4, 7)
+- **production-readiness** - Add observability and error handling (Factors 9, 11)
+- **mas-decision-gate** - Decide if multi-agent is needed (Factor 10)

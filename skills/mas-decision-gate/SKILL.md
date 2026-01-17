@@ -10,6 +10,34 @@ version: 1.1.0
 
 **If a single agent can do the job, do not use MAS.** Multi-agent systems are organizational scaling tools, not capability multipliers by default. Research shows 80% of AI projects fail due to premature architectural complexity.
 
+### 12 Factor Agents Perspective (Factor 10)
+
+The 12 Factor Agents framework reinforces this principle:
+
+> **Factor 10: Small Focused Agents**
+>
+> Smaller focused prompts with controlled context always beat long autonomous runs.
+
+This applies at **two levels**:
+
+1. **Single vs Multi-Agent**: Start with single agent
+2. **Within Multi-Agent**: Each agent should be small and focused
+
+**The Progression:**
+```
+Level 0: Deterministic workflow (no agent)
+    ↓ Only if judgment needed
+Level 1: Single focused agent
+    ↓ Only if tools needed
+Level 2: Single agent with tools
+    ↓ Only if verification critical
+Level 3: Minimal MAS (Planner→Executor→Verifier)
+    ↓ Only if multiple domains
+Level 4: Full MAS (when justified by evidence)
+```
+
+**Only advance levels when evidence supports it.** Most tasks belong at Level 0-2.
+
 ## Decision Criteria
 
 Use MAS **only if at least one is true**:
@@ -96,6 +124,31 @@ Before building any agent system, answer these sanity-check questions:
 
 4. **What's the simplest version that would provide value?**
    - Build that first, then add complexity only when evidence supports it
+
+### 12 Factor Simplicity Questions
+
+In addition to the core questions, apply these 12 Factor Agents checks:
+
+5. **Could you own the control flow with code?** (Factor 8)
+   - If yes → code + single agent likely suffices
+   - If no → MAS may help distribute complexity
+   - *Key insight*: Code-controlled DAG beats LLM-controlled DAG
+
+6. **Can state be modeled as (state, event) → new_state?** (Factor 12)
+   - If yes → cleaner architecture possible with reducers
+   - If no → complexity is intrinsic, MAS may help
+   - *Key insight*: Stateless reducers enable debugging and replay
+
+7. **Is context building well-understood?** (Factor 3)
+   - If yes → single agent with explicit context
+   - If no → need to understand context before adding agents
+   - *Key insight*: Context engineering is the core of agent quality
+
+8. **At what level does the task belong?** (Factor 10)
+   - Level 0: Deterministic (script/workflow)
+   - Level 1-2: Single agent (with or without tools)
+   - Level 3-4: Multi-agent (only if justified)
+   - *Key insight*: Start simple, add agents only when evidence supports it
 
 ### Red Flags (Agent May Be Overkill)
 
@@ -193,10 +246,11 @@ After analysis, document the decision:
 For detailed decision frameworks and evidence:
 - **`references/evidence.md`** - Research data supporting thresholds
 - **`references/decision-tree.md`** - Step-by-step decision flowchart
+- **`../agent-specification/references/twelve-factor-agents.md`** - Quick reference for all 12 factors
 
 ### Related Skills
 
 After deciding on MAS, use:
-- **agent-specification** - For writing proper agent specs
-- **coordination-patterns** - For choosing architecture
-- **production-readiness** - For cost/observability planning
+- **agent-specification** - For writing proper agent specs (Factors 1, 2, 4, 7)
+- **coordination-patterns** - For choosing architecture (Factors 3, 5/6, 8, 12)
+- **production-readiness** - For cost/observability planning (Factors 9, 11)

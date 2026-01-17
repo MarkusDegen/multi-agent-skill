@@ -26,6 +26,110 @@ Specification issues cause **41.77% of MAS failures**. Most failures stem from:
 - Missing forbidden actions
 - Vague success criteria
 
+## 12 Factor Agents Principles
+
+The 12 Factor Agents framework provides engineering principles that complement specification best practices.
+
+### Factor 1: Natural Language to Tool Calls
+
+LLMs transform natural language into structured tool calls (JSON). When specifying agents, define:
+
+1. **Input format**: Natural language or structured input?
+2. **Output format**: Always structured (JSON schema)
+3. **Tool call schema**: Exact format the agent will produce
+
+**Tool Call Output Specification:**
+```json
+{
+  "tool_name": "create_task",
+  "parameters": {
+    "title": "string (required)",
+    "priority": "high|medium|low",
+    "assignee": "string (optional)"
+  }
+}
+```
+
+**Key insight**: The "magic" is in reliable structured output generation. Specify schemas explicitly.
+
+### Factor 2: Own Your Prompts
+
+**Principle**: LLMs are pure functions (tokens in → tokens out). Don't let frameworks abstract away prompts.
+
+When writing agent specifications:
+1. **Include the system prompt** in the spec document
+2. **Version control prompts** alongside agent code
+3. **Document prompt engineering decisions** and experiments
+
+**Prompt Ownership Checklist:**
+- [ ] System prompt is visible, not hidden in framework
+- [ ] Prompt changes require code review
+- [ ] A/B testing capability for prompt variants
+- [ ] Prompt is part of agent version (spec v2.1 = prompt v2.1)
+
+**Anti-pattern**: "Let the framework handle prompts"
+**Pattern**: "The prompt IS the agent specification"
+
+### Factor 4: Tools Are Structured Outputs
+
+**Principle**: "Tool-Use" is just JSON output + deterministic code execution. Demystify it.
+
+A tool call is:
+1. Agent outputs structured JSON (the "call")
+2. Deterministic code executes based on JSON (the "use")
+3. Result feeds back as context
+
+**Tool Specification Template:**
+```markdown
+## Tool: [ToolName]
+
+### Call Schema (Agent Output)
+{
+  "action": "tool_name",
+  "params": { ... }
+}
+
+### Execution (Deterministic Code)
+[What happens when this JSON is received]
+
+### Result Schema (Context Addition)
+{
+  "success": boolean,
+  "result": { ... },
+  "error": { ... } | null
+}
+```
+
+### Factor 7: Contact Humans with Tools
+
+**Principle**: Human-in-the-loop is a first-class pattern. Agents should request human input as a tool call.
+
+**Human Contact Tool Specification:**
+```json
+{
+  "action": "request_human_input",
+  "params": {
+    "question": "What should I do about X?",
+    "context": "Relevant context for decision",
+    "options": ["Option A", "Option B", "Escalate"],
+    "urgency": "blocking|async",
+    "timeout_action": "wait|default|escalate"
+  }
+}
+```
+
+**Execution behavior:**
+- **Blocking**: Pause agent, notify human, wait for response
+- **Async**: Continue with other tasks, process response when received
+
+**When to include Human Contact Tool:**
+- High-stakes decisions requiring judgment
+- Ambiguous requirements needing clarification
+- Compliance/approval workflows
+- Error recovery beyond agent capability
+
+See **`references/spec-templates.md`** for the complete Human-in-the-Loop Agent Template.
+
 ## The Agent Specification Template
 
 Every agent must have these five elements:
@@ -263,14 +367,15 @@ Never rely on implicit shared context.
 
 For detailed specification patterns:
 - **`references/discovery-questions.md`** - Complete discovery framework (memory, reliability, economics, tools, testing)
-- **`references/spec-templates.md`** - Complete templates for common agent types
+- **`references/spec-templates.md`** - Complete templates for common agent types (including Human-in-the-Loop)
 - **`references/common-mistakes.md`** - Specification anti-patterns to avoid
+- **`references/twelve-factor-agents.md`** - Quick reference for all 12 Factor Agents principles
 
 ### Related Skills
 
 Before specifying agents:
-- **mas-decision-gate** - Decide if multi-agent is needed
+- **mas-decision-gate** - Decide if multi-agent is needed (Factor 10: Small focused agents)
 
 After specifying agents:
-- **coordination-patterns** - Design how agents interact
-- **production-readiness** - Add observability and governance
+- **coordination-patterns** - Design how agents interact (Factors 3, 5/6, 8, 12)
+- **production-readiness** - Add observability and governance (Factors 9, 11)

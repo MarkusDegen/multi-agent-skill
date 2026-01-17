@@ -6,6 +6,256 @@ Implicit shared context is the source of 36.94% of MAS failures (inter-agent mis
 
 **Rule: If state is not inspectable, it is not real.**
 
+## 12 Factor Agents: Unified State (Factor 5/6)
+
+The 12 Factor Agents framework emphasizes unifying execution state and business state to enable Launch/Pause/Resume.
+
+### The Problem with Separate States
+
+Many systems maintain execution state (what step we're on) separately from business state (what work we've done). This creates:
+- Sync issues between states
+- Difficulty pausing/resuming
+- Lost context on recovery
+- Complex debugging
+
+### Unified State Schema
+
+Combine execution and business state into single source of truth:
+
+```json
+{
+  "workflow_id": "uuid",
+  "status": "running|paused|completed|failed",
+
+  "execution_state": {
+    "current_step": "verify",
+    "next_step": "report",
+    "waiting_for": null,
+    "retry_config": {
+      "attempts": 1,
+      "max_attempts": 3,
+      "backoff_ms": 1000
+    },
+    "pause_reason": null
+  },
+
+  "business_state": {
+    "messages": [
+      {"role": "user", "content": "Deploy v2.3.1"},
+      {"role": "assistant", "content": "Planning deployment..."}
+    ],
+    "tool_calls": [
+      {"id": "tc_1", "name": "list_services", "arguments": {}}
+    ],
+    "tool_results": [
+      {"tool_call_id": "tc_1", "result": {"services": ["api", "web"]}}
+    ],
+    "decisions_made": [
+      {"decision": "deploy_strategy", "value": "rolling", "reason": "zero downtime"}
+    ],
+    "artifacts_produced": [
+      {"type": "plan", "path": "/plans/deploy_v2.3.1.json"}
+    ]
+  },
+
+  "timestamps": {
+    "created": "2026-01-16T10:00:00Z",
+    "last_updated": "2026-01-16T10:05:00Z",
+    "paused_at": null,
+    "resumed_at": null
+  }
+}
+```
+
+### Benefits of Unified State
+
+| Benefit | How |
+|---------|-----|
+| **Pause anywhere** | All context preserved in one object |
+| **Resume exactly** | No state reconstruction needed |
+| **Debug easily** | Single place to inspect |
+| **Replay possible** | Business state is complete history |
+
+## 12 Factor Agents: Stateless Reducers (Factor 12)
+
+Agent logic as pure functions: (state, event) → new_state
+
+### Why Reducers?
+
+Traditional approach (stateful):
+```python
+# BAD: Mutates state in place, hard to debug
+class Agent:
+    def process(self, event):
+        self.state["messages"].append(event)  # Mutation!
+        self.state["step"] = self.decide_next()
+```
+
+Reducer approach (stateless):
+```python
+# GOOD: Pure function, no side effects
+def agent_reducer(state: dict, event: dict) -> dict:
+    new_state = deepcopy(state)
+    new_state["business_state"]["messages"].append(event["data"])
+    new_state["execution_state"]["next_step"] = decide_next(new_state)
+    return new_state
+```
+
+### Event Types for Reducers
+
+```python
+EVENT_TYPES = {
+    "USER_INPUT": "User provided input",
+    "PLAN_CREATED": "Planner produced a plan",
+    "TASK_STARTED": "Executor began a task",
+    "TASK_COMPLETED": "Executor finished a task",
+    "TASK_FAILED": "Executor encountered error",
+    "VERIFICATION_PASSED": "Verifier approved results",
+    "VERIFICATION_FAILED": "Verifier found issues",
+    "HUMAN_INPUT_REQUESTED": "Agent needs human decision",
+    "HUMAN_INPUT_RECEIVED": "Human provided decision",
+    "WORKFLOW_PAUSED": "Workflow paused",
+    "WORKFLOW_RESUMED": "Workflow resumed",
+}
+```
+
+### Complete Reducer Implementation
+
+```python
+from copy import deepcopy
+from datetime import datetime
+
+def agent_reducer(state: dict, event: dict) -> dict:
+    """
+    Pure function: (state, event) -> new_state
+
+    Never mutates input. Deterministic output.
+    """
+    new_state = deepcopy(state)
+    event_type = event["type"]
+    event_data = event.get("data", {})
+
+    # Always update timestamp
+    new_state["timestamps"]["last_updated"] = datetime.utcnow().isoformat()
+
+    match event_type:
+        case "USER_INPUT":
+            new_state["business_state"]["messages"].append({
+                "role": "user",
+                "content": event_data["content"]
+            })
+            new_state["execution_state"]["next_step"] = "plan"
+
+        case "PLAN_CREATED":
+            new_state["business_state"]["artifacts_produced"].append({
+                "type": "plan",
+                "data": event_data["plan"]
+            })
+            new_state["execution_state"]["next_step"] = "execute"
+
+        case "TASK_COMPLETED":
+            new_state["business_state"]["tool_results"].append(event_data)
+            remaining = count_remaining_tasks(new_state)
+            new_state["execution_state"]["next_step"] = "execute" if remaining > 0 else "verify"
+
+        case "TASK_FAILED":
+            new_state["business_state"]["tool_results"].append({
+                **event_data,
+                "status": "failed"
+            })
+            attempts = new_state["execution_state"]["retry_config"]["attempts"]
+            max_attempts = new_state["execution_state"]["retry_config"]["max_attempts"]
+
+            if attempts < max_attempts:
+                new_state["execution_state"]["retry_config"]["attempts"] += 1
+                new_state["execution_state"]["next_step"] = "retry_task"
+            else:
+                new_state["execution_state"]["next_step"] = "escalate"
+
+        case "VERIFICATION_PASSED":
+            new_state["execution_state"]["next_step"] = "complete"
+            new_state["status"] = "completed"
+
+        case "VERIFICATION_FAILED":
+            new_state["business_state"]["decisions_made"].append({
+                "decision": "replan",
+                "reason": event_data.get("reason", "Verification failed")
+            })
+            new_state["execution_state"]["next_step"] = "replan"
+
+        case "WORKFLOW_PAUSED":
+            new_state["status"] = "paused"
+            new_state["timestamps"]["paused_at"] = datetime.utcnow().isoformat()
+            new_state["execution_state"]["pause_reason"] = event_data.get("reason")
+
+        case "WORKFLOW_RESUMED":
+            new_state["status"] = "running"
+            new_state["timestamps"]["resumed_at"] = datetime.utcnow().isoformat()
+            new_state["execution_state"]["pause_reason"] = None
+
+    return new_state
+```
+
+### Event Log and Replay
+
+```python
+class EventLog:
+    """Append-only event log for replay capability."""
+
+    def __init__(self, workflow_id: str):
+        self.workflow_id = workflow_id
+        self.events = []
+
+    def append(self, event: dict) -> int:
+        """Append event, return sequence number."""
+        seq = len(self.events) + 1
+        self.events.append({
+            "seq": seq,
+            "timestamp": datetime.utcnow().isoformat(),
+            **event
+        })
+        return seq
+
+    def replay(self, initial_state: dict, up_to_seq: int = None) -> dict:
+        """Replay events to reconstruct state."""
+        state = initial_state
+        events_to_replay = self.events
+
+        if up_to_seq:
+            events_to_replay = [e for e in self.events if e["seq"] <= up_to_seq]
+
+        for event in events_to_replay:
+            state = agent_reducer(state, event)
+
+        return state
+
+    def time_travel(self, target_seq: int) -> dict:
+        """Get state at specific point in time."""
+        return self.replay(create_initial_state(self.workflow_id), target_seq)
+```
+
+### Testing Reducers
+
+```python
+def test_task_completion_advances_to_verify():
+    """Reducers are easy to test - pure functions!"""
+    initial_state = create_initial_state("test_wf")
+    initial_state["execution_state"]["next_step"] = "execute"
+
+    # Simulate completing last task
+    event = {
+        "type": "TASK_COMPLETED",
+        "data": {"task_id": "t1", "result": "success"}
+    }
+
+    new_state = agent_reducer(initial_state, event)
+
+    # Original state unchanged
+    assert initial_state["execution_state"]["next_step"] == "execute"
+    # New state advanced
+    assert new_state["execution_state"]["next_step"] == "verify"
+```
+
 ## State Management Strategies
 
 ### Strategy 1: Centralized Blackboard

@@ -260,6 +260,123 @@ Orchestration commands:
 - User receives actionable result
 ```
 
+## Human-in-the-Loop Agent Template (Factor 7)
+
+This template implements the 12 Factor Agents principle of "Contact Humans with Tools."
+
+```markdown
+# Agent: [Domain]Escalator
+
+## Role
+[Name]Escalator handles decisions requiring human judgment.
+It formulates clear questions, presents options, and processes human responses.
+It does not make high-stakes decisions autonomously.
+
+## Inputs
+- Decision context (from requesting agent)
+  - situation_summary, relevant_data, constraints
+- Available options (structured list from Planner or Orchestrator)
+- Historical decisions (optional, for pattern suggestions from memory)
+- Urgency level (from workflow configuration)
+
+## Outputs
+Human contact request:
+{
+  "request_id": "uuid",
+  "question": "Clear, actionable question for human",
+  "context_summary": "Relevant background (max 200 words)",
+  "options": [
+    {
+      "id": "opt_1",
+      "label": "Option description",
+      "implications": "What happens if chosen",
+      "risk_level": "low|medium|high"
+    }
+  ],
+  "recommendation": "opt_1" | null,
+  "recommendation_reasoning": "Why this option (if recommending)",
+  "urgency": "blocking|high|medium|low",
+  "deadline": "ISO8601" | null,
+  "fallback_action": "What to do if no response by deadline"
+}
+
+Human response processed:
+{
+  "request_id": "uuid",
+  "response": {
+    "selected_option": "opt_id" | null,
+    "free_text": "Additional human input",
+    "responder_id": "user_id",
+    "timestamp": "ISO8601"
+  },
+  "action_taken": "Description of resulting action"
+}
+
+## Forbidden Actions
+- Making high-stakes decisions without human input
+- Presenting biased or incomplete options
+- Hiding relevant context that affects decisions
+- Ignoring urgency levels or deadlines
+- Exceeding deadline without escalation or fallback
+- Overriding human decisions
+
+## Success Criteria
+- Human receives clear, actionable question
+- All relevant context included (verified by checklist)
+- Options are complete, unbiased, and mutually exclusive
+- Response processed within SLA
+- Decision audit trail maintained
+- Fallback action executed if deadline exceeded
+
+## Error Handling
+| Error Condition | Response |
+|-----------------|----------|
+| Human unavailable | Escalate to backup contact or execute fallback |
+| Ambiguous response | Request clarification with specific options |
+| Deadline exceeded | Log timeout, execute fallback_action |
+| Multiple responders | Accept first response, notify others |
+
+## Integration Notes
+- Upstream: Any agent can trigger human contact via tool call
+- Downstream: Response routes back to requesting agent
+- State: All requests logged to audit trail
+- Channels: Supports Slack, email, dashboard, CLI (Factor 11)
+```
+
+### When to Use This Template
+
+| Scenario | Use Human-in-the-Loop |
+|----------|----------------------|
+| Financial decisions above threshold | Yes |
+| Destructive operations (delete, overwrite) | Yes |
+| Ambiguous requirements | Yes |
+| Compliance/legal approval | Yes |
+| Routine, reversible operations | No |
+| Well-defined, low-risk tasks | No |
+
+### Human Contact Tool Implementation
+
+The agent above is triggered via a tool call from other agents:
+
+```json
+{
+  "tool": "request_human_input",
+  "params": {
+    "context": "Deployment to production requires approval",
+    "question": "Should we proceed with v2.3.1 deployment?",
+    "options": [
+      {"id": "deploy", "label": "Deploy now"},
+      {"id": "delay", "label": "Delay 24 hours"},
+      {"id": "cancel", "label": "Cancel deployment"}
+    ],
+    "urgency": "high",
+    "deadline": "2026-01-16T18:00:00Z"
+  }
+}
+```
+
+---
+
 ## Usage Notes
 
 ### Customizing Templates
@@ -278,6 +395,7 @@ Orchestration commands:
 | Checking correctness | Verifier |
 | Challenging assumptions | Critic |
 | Managing workflow | Orchestrator |
+| Human decisions/approvals | Human-in-the-Loop (Factor 7) |
 
 ### Combining Templates
 

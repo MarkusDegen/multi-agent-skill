@@ -2,6 +2,197 @@
 
 Use this guide to design operational procedures for running MAS in production. Work through each section to create a customized ops runbook.
 
+## 12 Factor Agents: Error Context and Self-Correction (Factor 9)
+
+### Error Handling Strategy
+
+The 12 Factor Agents framework emphasizes feeding errors back into context for self-correction while preventing spin-outs.
+
+#### Error Recovery Workflow
+
+| Attempt | Action | Context Update |
+|---------|--------|----------------|
+| 1st error | Add error to context | "Previous attempt failed: [message]" |
+| 2nd error | Add both errors, require different approach | "Two attempts failed. You MUST try a different approach." |
+| 3rd error | Stop that tool, try alternative or escalate | "Tool [name] is not working. Use alternative or request help." |
+
+#### Error Context Template
+
+When feeding errors back to the agent, use this structure:
+
+```markdown
+## Error Context
+
+### Previous Attempt
+**Tool**: [tool_name]
+**Error**: [error_message]
+**Attempt**: [N] of [max]
+
+### What Went Wrong
+[Brief explanation of failure]
+
+### Suggestions
+- Try [alternative approach 1]
+- Consider [alternative approach 2]
+- If still failing, use request_human_input tool
+
+### Constraints
+- Do NOT retry the exact same approach
+- You have [remaining] attempts before escalation
+- Different approach required after 2 failures
+```
+
+#### Spin-Out Detection
+
+Monitor for these spin-out patterns:
+
+| Pattern | Detection | Response |
+|---------|-----------|----------|
+| Same error 3x | Hash error message, count occurrences | Stop tool, escalate |
+| Tool retry loop | Tool call count > 5 in 60s | Pause, inject guidance |
+| Growing context | Token count increasing per iteration | Summarize, reset |
+| No progress | Same state after 3 iterations | Human escalation |
+
+#### Error Monitoring Dashboard
+
+Add these metrics to your observability stack:
+
+```yaml
+error_metrics:
+  - name: error_count_by_tool
+    labels: [tool_name, error_type]
+    alert_threshold: 3
+
+  - name: spin_out_events
+    labels: [workflow_id, tool_name]
+    alert_threshold: 1
+
+  - name: self_correction_success_rate
+    calculation: successful_retries / total_retries
+    alert_threshold: < 0.5
+
+  - name: escalation_rate
+    calculation: escalations / total_errors
+    target: < 0.3
+```
+
+### Error Classification for Context
+
+Classify errors to provide better retry guidance:
+
+| Error Type | Retry Strategy | Context Guidance |
+|------------|---------------|------------------|
+| Transient (timeout, rate limit) | Retry same approach after backoff | "Temporary failure, retry in [X]s" |
+| Input validation | Different input required | "Input [X] was invalid, try format [Y]" |
+| Permission denied | Alternative tool needed | "No access to [X], use [Y] instead" |
+| Resource not found | Verify before retry | "Resource doesn't exist, check [Z] first" |
+| Logic error | Different approach needed | "Approach didn't work, consider [alternative]" |
+
+## 12 Factor Agents: Multi-Channel Triggering (Factor 11)
+
+### Supported Channels
+
+Design your MAS to be triggered from any channel users need:
+
+| Channel | Trigger Method | Response Method | Latency Expectation |
+|---------|----------------|-----------------|---------------------|
+| Slack | Slash command, mention, DM | Thread reply | < 3s for ack, async for result |
+| Email | Send to agent@domain.com | Reply email | Minutes acceptable |
+| CLI | `mas run <workflow>` | Stdout, exit code | Seconds |
+| API | POST /workflows | Webhook or poll | Seconds |
+| Webhook | POST from external system | Callback URL | Seconds |
+| Dashboard | Button click | UI notification | Seconds |
+| Scheduled | Cron trigger | Report/notification | N/A |
+
+### Channel Configuration Template
+
+```yaml
+# channels.yaml
+channels:
+  slack:
+    enabled: true
+    app_token: ${SLACK_APP_TOKEN}
+    bot_token: ${SLACK_BOT_TOKEN}
+    triggers:
+      - type: slash_command
+        command: /mas
+        description: "Run MAS workflow"
+      - type: mention
+        pattern: "@mas-agent"
+      - type: dm
+        auto_respond: true
+    response:
+      format: slack_blocks
+      thread_replies: true
+      reactions:
+        processing: "hourglass_flowing_sand"
+        success: "white_check_mark"
+        failure: "x"
+
+  email:
+    enabled: true
+    imap:
+      host: imap.example.com
+      inbox: mas-agent@company.com
+      poll_interval: 60s
+    smtp:
+      host: smtp.example.com
+      from: mas-agent@company.com
+    response:
+      format: html
+      include_original: true
+
+  api:
+    enabled: true
+    auth:
+      type: bearer_token
+      validate_endpoint: /auth/validate
+    rate_limit:
+      requests_per_minute: 100
+      burst: 20
+    response:
+      format: json
+      async_threshold: 30s  # Return job_id if expected > 30s
+
+  cli:
+    enabled: true
+    response:
+      format: text
+      colors: auto
+      progress: true
+
+  webhook:
+    enabled: true
+    auth:
+      type: hmac_signature
+      header: X-Signature
+    response:
+      callback_retries: 3
+      callback_timeout: 30s
+```
+
+### Channel Health Monitoring
+
+| Metric | Purpose | Alert Threshold |
+|--------|---------|-----------------|
+| channel_availability | Is channel accepting triggers? | < 99% |
+| channel_response_time | Time to acknowledge trigger | > 3s |
+| channel_delivery_rate | Did response reach user? | < 95% |
+| channel_error_rate | Errors per channel | > 5% |
+
+### Multi-Channel Testing Checklist
+
+Before production:
+
+- [ ] Slack: Test slash command, mention, DM
+- [ ] Email: Test trigger email, verify reply
+- [ ] API: Test POST, verify webhook callback
+- [ ] CLI: Test command, verify output
+- [ ] Each channel handles long-running workflows
+- [ ] Each channel handles errors gracefully
+- [ ] Channel-specific formatting correct
+- [ ] Response routing returns to originating channel
+
 ## 0. Context Setup
 
 Before designing operations, understand the deployment reality:

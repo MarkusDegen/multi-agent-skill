@@ -1,7 +1,7 @@
 {
   "name": "mas-guidelines",
-  "version": "1.1.0",
-  "description": "Guidelines and tools for developing reliable Multi-Agent Systems based on empirical research and best practices",
+  "version": "1.2.0",
+  "description": "Guidelines and tools for developing reliable Multi-Agent Systems based on empirical research, best practices, and 12 Factor Agents principles",
   "author": {
     "name": "Joe",
     "email": "joeco@example.com"
@@ -10,6 +10,8 @@
     "multi-agent",
     "MAS",
     "agent-systems",
+    "12-factor-agents",
+    "context-engineering",
     "LangGraph",
     "CrewAI",
     "AutoGen",

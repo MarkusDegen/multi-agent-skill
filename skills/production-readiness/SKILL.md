@@ -272,6 +272,228 @@ SOC 2 Type II audits now scrutinize:
 - Change management for agent updates
 - Incident response for agent failures
 
+## 12 Factor Agents: Operational Principles
+
+### Factor 9: Compact Errors into Context Window
+
+**Principle**: Feed errors back into context so agents can self-correct. Implement error counters to prevent spin-outs.
+
+#### Error Context Pattern
+
+When an agent encounters an error, feed it back as context for self-correction:
+
+```python
+class ErrorContextManager:
+    MAX_ERRORS_PER_TOOL = 3
+    MAX_TOTAL_ERRORS = 5
+
+    def __init__(self):
+        self.error_counts = defaultdict(int)
+        self.error_history = []
+
+    def record_error(self, tool: str, error: dict) -> dict:
+        """Record error and return context for retry."""
+        self.error_counts[tool] += 1
+        self.error_history.append({
+            "tool": tool,
+            "error": error,
+            "timestamp": datetime.utcnow().isoformat(),
+            "attempt": self.error_counts[tool]
+        })
+
+        # Check for spin-out
+        if self.error_counts[tool] >= self.MAX_ERRORS_PER_TOOL:
+            raise ToolSpinOut(f"{tool} failed {self.MAX_ERRORS_PER_TOOL} times")
+
+        if sum(self.error_counts.values()) >= self.MAX_TOTAL_ERRORS:
+            raise WorkflowSpinOut(f"Total errors exceeded {self.MAX_TOTAL_ERRORS}")
+
+        # Return context for self-correction
+        return {
+            "previous_error": error,
+            "attempt_number": self.error_counts[tool],
+            "suggestion": f"Previous attempt failed: {error['message']}. Try different approach."
+        }
+```
+
+#### Error Context Format
+
+Feed errors back to the agent in a structured format:
+
+```json
+{
+  "role": "system",
+  "content": "PREVIOUS ATTEMPT FAILED\n\nError: [error message]\nAttempt: 2 of 3\n\nPlease try a different approach. Consider:\n- Alternative method X\n- Check assumption Y\n- Verify input Z"
+}
+```
+
+#### Spin-Out Prevention
+
+| Counter | Threshold | Action |
+|---------|-----------|--------|
+| Per-tool errors | 3 | Stop using that tool, try alternative |
+| Total errors | 5 | Pause workflow, request human help |
+| Retry without progress | 2 | Force different approach |
+| Same error repeated | 2 | Escalate immediately |
+
+#### Error Handling Workflow
+
+```python
+consecutive_errors = 0
+
+while True:
+    try:
+        result = await handle_next_step(thread, next_step)
+        thread["events"].append({
+            "type": next_step["intent"] + '_result',
+            "data": result,
+        })
+        # Success! Reset the error counter
+        consecutive_errors = 0
+
+    except Exception as e:
+        consecutive_errors += 1
+        if consecutive_errors < 3:
+            # Feed error back into context and retry
+            thread["events"].append({
+                "type": 'error',
+                "data": format_error_for_context(e),
+            })
+        else:
+            # Too many errors - break loop, escalate
+            await escalate_to_human(thread, e)
+            break
+```
+
+See **`references/ops-runbook.md`** for detailed error handling procedures.
+
+### Factor 11: Trigger from Anywhere
+
+**Principle**: Meet users where they are. Agent triggering should be channel-agnostic.
+
+#### Unified Trigger Interface
+
+```python
+class WorkflowTrigger:
+    """
+    Channel-agnostic workflow triggering.
+    Same workflow can be started from any channel.
+    """
+
+    def trigger(self,
+                input_data: dict,
+                channel: str,
+                user_id: str,
+                metadata: dict = None) -> str:
+        """
+        Trigger workflow from any channel.
+
+        Args:
+            input_data: The actual request/task
+            channel: Where this came from (slack, email, cli, api, webhook)
+            user_id: Who triggered it
+            metadata: Channel-specific metadata
+
+        Returns:
+            workflow_id for tracking
+        """
+        # Normalize input regardless of channel
+        normalized = self.normalize_input(input_data, channel)
+
+        # Create workflow with channel context
+        workflow_id = self.workflow_controller.launch(
+            input=normalized,
+            context={
+                "channel": channel,
+                "user_id": user_id,
+                "reply_to": self.get_reply_destination(channel, metadata)
+            }
+        )
+
+        return workflow_id
+```
+
+#### Supported Channels
+
+| Channel | Trigger Method | Response Method |
+|---------|----------------|-----------------|
+| Slack | Slash command, mention, DM | Thread reply |
+| Email | Send to agent@domain.com | Reply email |
+| CLI | `mas run <workflow>` | Stdout |
+| API | POST /workflows | Webhook or poll |
+| Webhook | POST from external system | Callback URL |
+| Dashboard | Button click | UI notification |
+
+#### Channel Adapters
+
+```
+┌─────────┐     ┌─────────────────┐     ┌──────────────┐
+│  Slack  │────►│                 │────►│              │
+├─────────┤     │  Unified        │     │   Workflow   │
+│  Email  │────►│  Trigger        │────►│   Engine     │
+├─────────┤     │  Interface      │     │              │
+│   CLI   │────►│                 │────►│              │
+├─────────┤     │                 │     │              │
+│   API   │────►│                 │────►│              │
+└─────────┘     └─────────────────┘     └──────────────┘
+```
+
+#### Response Routing
+
+When workflow completes, route response back through original channel:
+
+```python
+def complete_workflow(self, workflow_id: str, result: dict):
+    """Route result back to originating channel."""
+    context = self.get_workflow_context(workflow_id)
+    reply_to = context["reply_to"]
+
+    match reply_to["type"]:
+        case "slack":
+            self.slack_client.post_message(
+                reply_to["channel"],
+                format_slack_response(result)
+            )
+        case "email":
+            self.email_client.send(
+                reply_to["to"],
+                format_email_response(result)
+            )
+        case "webhook":
+            self.http_client.post(reply_to["url"], result)
+        case "cli":
+            print(format_cli_response(result))
+```
+
+#### Channel Configuration
+
+```yaml
+channels:
+  slack:
+    enabled: true
+    app_token: ${SLACK_APP_TOKEN}
+    triggers:
+      - slash_command: /mas
+      - mention: @mas-agent
+    response_format: slack_blocks
+
+  email:
+    enabled: true
+    inbox: mas-agent@company.com
+    response_format: html
+
+  api:
+    enabled: true
+    auth: bearer_token
+    rate_limit: 100/minute
+
+  cli:
+    enabled: true
+    response_format: text
+```
+
+See **`references/ops-runbook.md`** for multi-channel deployment procedures.
+
 ## Production Checklist
 
 ### Before Deployment
@@ -285,6 +507,16 @@ SOC 2 Type II audits now scrutinize:
 - [ ] Audit logging enabled
 - [ ] Compliance documentation complete
 
+### 12 Factor Agents Checklist
+
+- [ ] F9: Error context manager implemented (spin-out prevention)
+- [ ] F9: Error counters per tool (max 3 attempts)
+- [ ] F9: Total error threshold configured (max 5)
+- [ ] F9: Human escalation path for repeated errors
+- [ ] F11: Trigger interface supports required channels
+- [ ] F11: Response routing configured per channel
+- [ ] F11: Channel-specific formatting implemented
+
 ### Monitoring in Production
 
 - [ ] Cost dashboards per workflow
@@ -293,6 +525,8 @@ SOC 2 Type II audits now scrutinize:
 - [ ] State consistency checks active
 - [ ] Audit log review scheduled
 - [ ] Policy drift detection enabled
+- [ ] Spin-out detection alerts (F9)
+- [ ] Multi-channel health monitoring (F11)
 
 ## Additional Resources
 
@@ -301,8 +535,11 @@ SOC 2 Type II audits now scrutinize:
 For detailed implementation guides:
 - **`references/cost-optimization.md`** - Detailed cost reduction strategies
 - **`references/compliance-details.md`** - Full compliance requirements
+- **`references/ops-runbook.md`** - Operational procedures (includes error handling and multi-channel)
+- **`../agent-specification/references/twelve-factor-agents.md`** - Quick reference for all 12 factors
 
 ### Related Skills
 
-- **coordination-patterns** - Design observability into coordination
-- **agent-specification** - Build governance into specs
+- **coordination-patterns** - Design observability into coordination (Factors 3, 5/6, 8, 12)
+- **agent-specification** - Build governance into specs (Factors 1, 2, 4, 7)
+- **mas-decision-gate** - Decide if multi-agent is needed (Factor 10)
